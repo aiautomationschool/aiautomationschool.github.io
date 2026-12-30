@@ -56,9 +56,10 @@ const store = { docs: {}, server: {}, queue: {}, col: null, uid: null, ready: fa
 try { const s = JSON.parse(localStorage.getItem(LOCAL)); if (s) Object.assign(store, { docs: s.docs || {}, queue: s.queue || {}, uid: s.uid || null }); } catch {}
 const keep = () => { try { localStorage.setItem(LOCAL, JSON.stringify({ docs: store.docs, queue: store.queue, uid: store.uid })); } catch {} };
 const say = text => { $('#saving').textContent = text; };
-const doc = id => store.docs[id] || {};
+const doc = id => guest() ? {} : store.docs[id] || {};   // work kept here after somebody signed out is not for the next visitor
 function save(id, change) {
-  store.docs[id] = { ...doc(id), ...change };
+  if (guest()) return;                        // nor may a visitor add to it
+  store.docs[id] = { ...store.docs[id], ...change };
   store.queue[id] = { ...store.queue[id], ...change };
   keep(); marks(); flush();
 }
@@ -116,21 +117,29 @@ async function connect() {
 
 /* ---------- accounts, on the website only ---------- */
 const FINAL = /permission-denied|unauthenticated|invalid-argument|resource-exhausted/;
-const GUEST = web ? 'Sign in to start learning.' : 'Your progress is saved in this browser only.';
+const GUEST = web ? 'Everyone can read the lessons and watch the videos. Sign in to practise and to keep your progress.' : 'Your progress is saved in this browser only.';
 const arriving = web ? import('./account.js') : null;   // start fetching at once: the certificate check needs it straight away
 let account = null;                          // account.js, once it has loaded
 let person;                                  // undefined: not known yet, null: signed out
 let broken = false;                          // true when account.js could not load
-let gated = false;                           // true while the sign-in page is showing
+let gated = false;                           // true while the sign-in page is showing, or while a returning learner's account is being opened
+let lastOpen = 'home', trouble = '';         // lastOpen: where to go back to after signing in. trouble: why the progress has not loaded yet
+const PRIVATE = /^(report|account|students|student-.*|certificate-(py|ai))$/;   // pages that make no sense without an account
+const guest = () => web && !person;
+// True once this browser has the learner's own progress. Until then nothing can be typed or ticked, so an empty box never replaces saved work.
+const mine = () => !web || !!person && store.uid === person.uid;
+const dress = () => { document.body.className = !guest() ? '' : person === undefined && store.uid ? 'gate' : 'guest'; };
 let loadedAt = 0, teacher = false, told = '';   // told: the summary the teacher's list was last given
 function startAccounts() {
   arriving.then(a => { account = a; a.watch(p => meet(p)); })
-    .catch(() => { person = null; broken = true; show(true); });
+    .catch(() => { person = null; broken = true; gated ? show() : refresh(); });
 }
 function forget() { store.docs = {}; store.queue = {}; store.server = {}; store.uid = null; drafts = {}; keep(); }
 function meet(p) {                           // runs when the page opens, and at every sign-in and sign-out
+  const before = person;
   store.ready = false;
-  person = p;
+  if (before) settle();                       // signed out in another tab: keep the last words typed here
+  person = p; trouble = '';
   teacher = false; told = ''; class_ = null; record = null;
   $('#students').hidden = true;
   $('#me').textContent = p ? p.name.split(' ')[0].slice(0, 14) || 'Account' : 'Sign in';
@@ -142,19 +151,23 @@ function meet(p) {                           // runs when the page opens, and at
   } else {
     if (store.uid && !Object.keys(store.queue).length) forget();   // it is safe in the account, so leave nothing behind here
     say(GUEST);
+    if (before) { lastOpen = 'home'; drafts = {}; }
   }
-  if (p && gated && /^#?(account)?$/.test(location.hash)) location.hash = 'home';   // after signing in, start on the home page
-  document.body.classList.toggle('gate', !p);
-  if (/^#verify/.test(location.hash)) return;     // this page is open to everyone, so leave it alone
-  if (!p || gated) show(!p); else refresh();
+  dress();
+  if (/^#verify/.test(location.hash)) return;     // this page is the same for everyone, so leave it alone
+  if (p && before === null && location.hash === '#account') { location.hash = lastOpen; return; }   // after signing in, back to the lesson
+  if (gated) show(); else if (before) show(true); else refresh();
 }
 const refresh = () => { if (!busy && !(page.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) show(true); else marks(); };
 async function pull(p, quiet) {              // quiet: leave the page as it is
   let server, fresh;
   try { [server, fresh] = await Promise.all([account.load(p.uid), readRecord(p.uid)]); } catch (e) {
     if (person !== p) return;
-    if (FINAL.test(e?.code)) return say(`Your account's progress could not be opened (${e.code}). New work is kept in this browser.`);
-    say('Your account could not be reached. New work is kept in this browser, and the school will try again.');
+    const final = FINAL.test(e?.code);
+    trouble = final ? `Your account's progress could not be opened (${e.code}). Refresh the page to try again.` : 'Your account could not be reached. The school will keep trying.';
+    say(mine() ? trouble + ' New work is kept in this browser.' : trouble);
+    for (const el of $$('[data-wait]')) el.textContent = trouble;
+    if (final) return;
     return void setTimeout(() => { if (person === p && !store.ready) pull(p, quiet); }, 8000);
   }
   if (person !== p) return;
@@ -166,7 +179,7 @@ async function pull(p, quiet) {              // quiet: leave the page as it is
     }
     store.uid = p.uid;
   }
-  record = fresh;
+  record = fresh; trouble = '';
   store.server = server;
   store.docs = { ...server };
   for (const [id, change] of Object.entries(store.queue)) store.docs[id] = { ...store.docs[id], ...change };
@@ -178,6 +191,7 @@ async function pull(p, quiet) {              // quiet: leave the page as it is
   flush();
   summarise();
   if (quiet) marks(); else refresh();
+  if (eager) { eager = false; const h = $('.doing h2'); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
 }
 function marksOf(docs, course) {               // how far someone is, from their saved lessons
   const done = x => !!docs[x.id]?.done, all = flat(course), lessons = courses[course].modules.flatMap(m => m.lessons);
@@ -219,8 +233,9 @@ async function drain() {                      // true when everything has reache
   for (let i = 0; i < 40 && (store.busy || Object.keys(store.queue).length); i++) { flush(); await new Promise(r => setTimeout(r, 150)); }
   return !store.busy && !Object.keys(store.queue).length;
 }
+let eager = false;                            // true after signing in on a lesson, to move the focus to the practice once it is there
 const accountActs = {
-  enter: async b => { const out = $('.told'); b.disabled = true; out.textContent = ''; try { await account.enter(); } catch (e) { out.textContent = accountSays(e); } b.disabled = false; },
+  enter: async b => { const out = $('.told', b.closest('.signin')); b.disabled = true; out.textContent = ''; eager = !!b.closest('.doing'); try { await account.enter(); } catch (e) { eager = false; out.textContent = accountSays(e); } b.disabled = false; },
   leave: async b => {
     const out = $('.told');
     b.disabled = true;
@@ -248,21 +263,31 @@ const privacy = () => `<ul>
     <li>Never put passwords, API keys or your clients' personal details in your code, notes or project work here.</li>
     <li>If you finish a course and ask for a certificate, your teacher looks at your work first. Once it is approved, anyone who has its number can check your name, the course and the date.</li>
     <li>You can delete your account, with all your progress, at any time. Choose your name at the top of the page.</li>
+    <li>If you only read the lessons and watch the videos, without signing in, the school keeps nothing about you.</li>
     <li>Videos play from YouTube, which has its own privacy rules.</li></ul>
     <p>Questions? <a href="https://github.com/aiautomationschool/aiautomationschool.github.io/issues" target="_blank" rel="noopener">Ask on GitHub</a>. Everyone can read what you write there.</p>`;
-function gatePage() {                         // the first thing everyone sees until they sign in
+function signIn(link) {                       // the Google button, wherever a visitor needs an account to go on
+  if (person === undefined) return '<p>One moment...</p>';
   const insideApp = /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent), before = Object.keys(store.docs).some(id => id !== 'settings');
-  return `<section class="band desk gatepage"><div class="in"><div>
-    <h1 tabindex="-1">Automation School</h1>
-    <p>Two free courses for complete beginners, Python for automation and AI automation. Sign in to start.</p>
-    <button class="google" data-do="enter"${account ? '' : ' disabled'}>${G}Continue with Google</button>
+  return `<div class="signin"><button class="google" data-do="enter"${account ? '' : ' disabled'}>${G}Continue with Google</button>
     <p class="told say" role="status">${broken ? 'Sign-in could not load. Check your internet connection, turn off any ad blocker for this page, then refresh.' : ''}</p>
-    <p class="note"><strong>The teacher who runs this school can see your progress</strong>, with your name and email address. Other learners cannot.</p>
+    <p class="note"><strong>The teacher who runs this school can see your progress</strong>, with your name and email address. Other learners cannot.${link ? ' <a href="#account">More about your privacy</a>' : ''}</p>
     ${before ? '<p class="note">What you have already done in this browser moves into your account.</p>' : ''}
-    ${insideApp ? '<p class="note">Google may not let you sign in from inside another app. If it does not work, open this page in Chrome or Safari.</p>' : ''}
-    </div><div class="books" aria-hidden="true">${book('py').replace('<a ', '<a tabindex="-1" ')}${book('ai').replace('<a ', '<a tabindex="-1" ')}${pencil}</div></div></section>
+    ${insideApp ? '<p class="note">Google may not let you sign in from inside another app. If it does not work, open this page in Chrome or Safari.</p>' : ''}</div>`;
+}
+function gatePage(id) {                       // instead of a page that belongs to one learner
+  const [h, text] = id === 'report' ? ['Your report card', 'Sign in to see your progress, your quiz answers and your projects.']
+    : /^cert/.test(id) ? ['Your certificate', 'Sign in to ask for your certificate, or to open it.']
+    : /^student/.test(id) ? ['Students', 'Only the teacher of this school can open this page. Sign in first.']
+    : ['Sign in', 'Everyone can read the lessons and watch the videos. With a free account you can also do the exercises, take the quizzes, build the projects, keep your progress and earn a certificate.'];
+  return `<section class="band desk gatepage"><div class="in"><div><h1 tabindex="-1">${h}</h1><p>${text}</p>${signIn()}</div>
+    <div class="books">${book('py')}${book('ai')}${pencil}</div></div></section>
   <section class="band"><h2 style="margin-bottom:16px">Your privacy</h2>${privacy()}</section>`;
 }
+// Where the practice would be: the sign-in button for a visitor, or a short wait for a learner whose progress is still on its way.
+const locked = (title, text, list) => `<section class="doing"><h2>${title}</h2>${guest()
+  ? `<div class="squared"><p>${text}</p><ul>${list.filter(Boolean).map(t => `<li>${t}</li>`).join('')}</ul>${signIn(true)}</div>`
+  : `<p data-wait role="status">${esc(trouble || 'Getting your progress...')}</p>`}</section>`;
 /* ---------- certificates: the learner asks, the teacher approves ---------- */
 const NUMBER = /^AS-(PY|AI)-[A-Z0-9]{8}$/;
 const NOTHING = { certificates: [], feedback: [] };
@@ -480,13 +505,15 @@ const art = {
 const pencil = '<svg class="pencil" viewBox="0 0 420 34" aria-hidden="true"><path d="M0 7h30v20H0z" fill="#e58a8a"/><path d="M30 5h18v24H30z" fill="#b9bdd0"/><path d="M48 5h308v24H48z" fill="#2f9e6b"/><path d="M48 5h308v8H48z" fill="#57c08f"/><path d="M48 21h308v8H48z" fill="#237a52"/><path d="M356 5l50 12-50 12z" fill="#f3d3a4"/><path d="M390 13l16 4-16 4z" fill="#1b1d3a"/></svg>';
 const book = c => {
   const next = flat(c).find(x => !isDone(x.id));
-  return `<a class="book ${c}" href="#${c}">${art[c]}<span class="tag">${esc(courses[c].title)}<i>${next ? esc(place(next)) : 'Finished!'}</i></span></a>`;
+  return `<a class="book ${c}" href="#${c}">${art[c]}<span class="tag">${esc(courses[c].title)}<i>${guest() ? sizes(c).lessons + ' lessons' : next ? esc(place(next)) : 'Finished!'}</i></span></a>`;
 };
+const meter = (c, style = '', done = 'lessons and projects done') => guest() ? `<small${style}>${sizes(c).lessons} lessons and ${sizes(c).projects} projects</small>`
+  : `<div class="bar"><b data-bar="${c}"></b></div><small${style}><span data-count="${c}"></span> ${done}</small>`;
 const path = c => {
   let level = '';
   return `<ol class="path">${courses[c].modules.map(m => {
     const head = m.level !== level ? `<li class="lvl">${level = m.level}</li>` : '';
-    return `${head}<li><a href="#${m.id}"><strong>${esc(m.title)}</strong><span class="n" data-count="${m.id}"></span><span>Project: ${esc(m.project.title)}</span></a></li>`;
+    return `${head}<li><a href="#${m.id}"><strong>${esc(m.title)}</strong>${guest() ? `<span class="n">${m.lessons.length} lessons</span>` : `<span class="n" data-count="${m.id}"></span>`}<span>Project: ${esc(m.project.title)}</span></a></li>`;
   }).join('')}</ol>`;
 };
 function home() {
@@ -500,12 +527,13 @@ function home() {
     <p>Two courses that take you from your very first line of code to automations that run a real business. Watch, practise on the page, then build.</p>
     ${next ? `<a class="btn main" href="#${next.id}">${started ? 'Continue' : 'Start'}: ${esc(next.title)}</a>` : '<a class="btn main" href="#report">You finished! See your certificates</a>'}${news()}
     </div><div class="books">${book('py')}${book('ai')}${pencil}</div></div></section>
-  <section class="band plan"><h2>Your study plan</h2>
+  ${guest() ? `<section class="band plan"><h2>Practise and keep your progress</h2><p style="margin-top:16px">Everyone can read the lessons and watch the videos. Sign in to do the exercises, take the quizzes, build the projects, get a study plan and earn a certificate.</p>${signIn(true)}</section>`
+  : `<section class="band plan"><h2>Your study plan</h2>
     <div class="two" style="margin-top:18px;gap:18px 32px"><p style="margin:0"><label for="set-order">Which course first?</label>${pick('set-order', [['py-first', 'Python first, then AI (best for most beginners)'], ['mix', 'Both together (best for freelancing)'], ['ai-first', 'AI basics first, then Python']], plan())}</p>
     <p style="margin:0"><label for="set-pace">How many lessons or projects each week?</label>${pick('set-pace', [[2, '2, gentle'], [4, '4, steady'], [6, '6, quick'], [10, '10, full time']], pace)}</p></div>
     ${next ? `<div class="week">${todo.slice(0, pace).map(x => `<a class="${x.course}" href="#${x.id}"><span>${esc(place(x))}</span>${esc(x.title)}</a>`).join('')}</div>
-    <p style="margin:18px 0 0">That is this week. At this pace you finish everything around <strong>${end.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</strong>. Final projects may need extra weeks.</p>` : ''}</section>
-  <section class="band"><div class="two">${['py', 'ai'].map(c => `<div class="${c}"><h2><a href="#${c}" style="color:inherit">${esc(courses[c].title)}</a></h2><p style="margin-top:10px">${esc(courses[c].blurb)}</p><div class="bar"><b data-bar="${c}"></b></div><small><span data-count="${c}"></span> lessons and projects done</small>${path(c)}</div>`).join('')}</div></section>
+    <p style="margin:18px 0 0">That is this week. At this pace you finish everything around <strong>${end.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</strong>. Final projects may need extra weeks.</p>` : ''}</section>`}
+  <section class="band"><div class="two">${['py', 'ai'].map(c => `<div class="${c}"><h2><a href="#${c}" style="color:inherit">${esc(courses[c].title)}</a></h2><p style="margin-top:10px">${esc(courses[c].blurb)}</p>${meter(c)}${path(c)}</div>`).join('')}</div></section>
   <section class="band plan"><h2>What you need</h2><div class="need" style="margin-top:20px">
     <div><h3>A computer</h3><p>Windows, Mac or Linux. You can practise many lessons on this page, even on a phone, but the projects need a computer.</p></div>
     <div><h3>Almost no money</h3><p>The Python course uses only free tools. In the AI course, Modules 1 and 2 are free. After that you need a few dollars of credit with an AI provider.</p></div>
@@ -514,8 +542,8 @@ function home() {
 const strip = (c, crumb, title, text, extra = '') => `<section class="band strip"><p class="crumb">${crumb}</p><h1 tabindex="-1">${esc(title)}</h1>${text ? `<p>${inline(text)}</p>` : ''}${extra}</section>`;
 function coursePage(c) {
   const next = flat(c).find(x => !isDone(x.id));
-  return `<div class="${c}">${strip(c, '<a href="#home">Home</a>', courses[c].title, courses[c].blurb, `<div class="bar"><b data-bar="${c}"></b></div><small style="color:#fff"><span data-count="${c}"></span> done</small>`)}
-  <section class="band">${next ? `<p><a class="btn tint" href="#${next.id}">Next: ${esc(next.title)}</a></p>` : ''}
+  return `<div class="${c}">${strip(c, '<a href="#home">Home</a>', courses[c].title, courses[c].blurb, meter(c, ' style="color:#fff"', 'done'))}
+  <section class="band">${next ? `<p><a class="btn tint" href="#${next.id}">${guest() ? 'Start' : 'Next'}: ${esc(next.title)}</a></p>` : ''}
   ${c === 'ai' ? '<p>Modules 1 to 3 need no coding. Before Module 4, finish Modules 1 to 3 of the Python course and its lesson on keeping keys secret. Module 9 is about freelancing, and you can start it any time after Module 3.</p>' : ''}
   ${courses[c].modules.map(m => `<div class="two" id="mod-${m.id}" style="padding:34px 0;border-top:2px solid var(--line);margin-top:20px;scroll-margin-top:70px"><div><p style="color:var(--ct);font-weight:700;margin:0 0 6px">Module ${m.n}, ${m.level.toLowerCase()}</p><h2>${esc(m.title)}</h2><p style="margin-top:10px">${esc(m.blurb)}</p><p><strong>Project: ${esc(m.project.title)}.</strong> ${esc(m.project.brief)}</p></div><nav class="side" style="position:static;max-height:none">${list(m)}</nav></div>`).join('')}</section></div>`;
 }
@@ -541,19 +569,21 @@ const runs = l => l.code?.lang === 'python' && !/on your computer|test_/.test(l.
 function lessonPage(l) {
   const m = l.module, c = l.course, all = flat(c), i = all.indexOf(l), next = all[i + 1], d = doc(l.id);
   const find = 'https://www.youtube.com/results?search_query=' + encodeURIComponent((c === 'py' ? 'python ' : '') + l.title + ' tutorial');
-  const saved = drafts['code-' + l.id] ?? d.code;
+  const saved = drafts['code-' + l.id] ?? d.code, on = mine(), lessons = courses[c].modules.flatMap(m => m.lessons), after = lessons[lessons.indexOf(l) + 1];
   return `<div class="${c}">${strip(c, `<a href="#${c}">${esc(courses[c].title)}</a>, <a href="#${m.id}">Module ${m.n}: ${esc(m.title)}</a>`, l.title, 'By the end you can: ' + l.goal[0].toLowerCase() + l.goal.slice(1))}
   <div class="band lesson"><nav class="side" aria-label="Lessons in this module"><details open><summary>Lessons in this module</summary>${list(m, l.id)}</details></nav><article>
-  <section><h2>Watch</h2>${watch(l, `<a href="${find}" target="_blank" rel="noopener">Find more videos on this topic</a>`)}</section>
+  <section class="watch" data-id="${l.id}"><h2>Watch</h2>${watch(l, `<a href="${find}" target="_blank" rel="noopener">Find more videos on this topic</a>`)}</section>
   <section><h2>Read</h2>${md(l.notes)}</section>
-  ${l.code ? `<section><h2>Example</h2>${fileNote(l.files)}${runs(l) ? `<p>${esc(l.code.label)}. Change something and run it again.</p>` + runner(l.id, 'code', l.code.src, l) : box(l.code.src, l.code.lang, l.code.label)}${l.code2 ? box(l.code2.src, l.code2.lang, l.code2.label) : ''}</section>` : ''}
-  ${l.try ? `<section><h2>Your turn</h2><div class="squared"><p>${inline(l.try)}</p>${fileNote(l.tfiles)}${runner(l.id, 'try', saved ?? l.start, { stdin: l.tstdin })}</div></section>` : ''}
-  ${l.lab ? `<section><h2>Prompt lab</h2><div class="squared lab" data-id="${l.id}"><p>${inline(l.lab.task)}</p><label for="lab-${l.id}">Your prompt</label><textarea id="lab-${l.id}" rows="${Math.min(18, l.lab.prompt.split('\n').length + 3)}">${esc(drafts['lab-' + l.id] ?? d.lab ?? l.lab.prompt)}</textarea><div class="row" style="margin-top:12px"><button class="tint" data-do="lab" data-ai hidden>Send to Claude</button><button data-do="labreset">Start again</button><button data-do="labcopy">Copy prompt</button></div><p class="small" data-noai style="margin-top:12px">${web ? 'Copy the prompt and paste it into any AI chat, such as claude.ai. The free versions are enough.' : 'If you do not see a Send button, copy the prompt into any AI chat.'}</p><div class="reply" aria-live="polite" hidden></div></div></section>` : ''}
-  ${l.do ? `<section><h2>Do this on your computer</h2>${todo(l.id, 'do', l.do)}</section>` : ''}
+  ${l.code ? `<section><h2>Example</h2>${fileNote(l.files)}${on && runs(l) ? `<p>${esc(l.code.label)}. Change something and run it again.</p>` + runner(l.id, 'code', l.code.src, l) : box(l.code.src, l.code.lang, l.code.label)}${l.code2 ? box(l.code2.src, l.code2.lang, l.code2.label) : ''}</section>` : ''}
+  ${on ? '' : locked('Practise', 'Sign in to do the rest of this lesson:', [l.code && runs(l) && 'Change the example and run it on this page', l.try && 'Do the exercise and have your code checked', l.lab && 'Try your own prompt in the prompt lab', l.do && 'Follow the practical steps and tick them off', `Take the quiz, ${l.quiz.length} questions`, 'Keep your notes and your progress'])
+    + (after ? `<section class="next"><a class="btn" href="#${after.id}">Next lesson: ${esc(after.title)}</a></section>` : '')}${!on ? '' : `
+  ${l.try ? `<section class="doing"><h2>Your turn</h2><div class="squared"><p>${inline(l.try)}</p>${fileNote(l.tfiles)}${runner(l.id, 'try', saved ?? l.start, { stdin: l.tstdin })}</div></section>` : ''}
+  ${l.lab ? `<section class="doing"><h2>Prompt lab</h2><div class="squared lab" data-id="${l.id}"><p>${inline(l.lab.task)}</p><label for="lab-${l.id}">Your prompt</label><textarea id="lab-${l.id}" rows="${Math.min(18, l.lab.prompt.split('\n').length + 3)}">${esc(drafts['lab-' + l.id] ?? d.lab ?? l.lab.prompt)}</textarea><div class="row" style="margin-top:12px"><button class="tint" data-do="lab" data-ai hidden>Send to Claude</button><button data-do="labreset">Start again</button><button data-do="labcopy">Copy prompt</button></div><p class="small" data-noai style="margin-top:12px">${web ? 'Copy the prompt and paste it into any AI chat, such as claude.ai. The free versions are enough.' : 'If you do not see a Send button, copy the prompt into any AI chat.'}</p><div class="reply" aria-live="polite" hidden></div></div></section>` : ''}
+  ${l.do ? `<section class="doing"><h2>Do this on your computer</h2>${todo(l.id, 'do', l.do)}</section>` : ''}
   <section class="quiz"><h2>Quick check</h2>${l.quiz.map((q, n) => question(l, q, n)).join('')}</section>
   ${tutor(l.id, 'Stuck? Ask the tutor', 'Ask anything about this lesson. The tutor can see your code and gives hints before answers.')}
   <section><h2><label for="note-${l.id}" style="font-weight:600">My notes</label></h2><textarea id="note-${l.id}" rows="4" placeholder="Write the main idea in your own words">${esc(drafts['note-' + l.id] ?? d.note ?? '')}</textarea></section>
-  <section class="next"><button class="tint" data-do="finish" data-id="${l.id}">${isDone(l.id) ? 'Next' : 'Finish lesson'}${next ? `: go to ${next === m.project ? 'the project' : 'the next one'}` : ''}</button>${isDone(l.id) ? `<button data-do="undo" data-id="${l.id}">Mark as not finished</button>` : ''}</section>
+  <section class="next"><button class="tint" data-do="finish" data-id="${l.id}">${isDone(l.id) ? 'Next' : 'Finish lesson'}${next ? `: go to ${next === m.project ? 'the project' : 'the next one'}` : ''}</button>${isDone(l.id) ? `<button data-do="undo" data-id="${l.id}">Mark as not finished</button>` : ''}</section>`}
   </article></div></div>`;
 }
 const todo = (id, key, list) => `<ul class="todo">${list.map((t, n) => `<li><label><input type="checkbox" id="${key}-${id}-${n}" data-list="${key}" data-id="${id}" data-n="${n}"${(doc(id)[key] || []).includes(n) ? ' checked' : ''}><span>${inline(t)}</span></label></li>`).join('')}</ul>`;
@@ -566,13 +596,14 @@ function projectPage(p) {
   const m = p.module, c = p.course, all = flat(c), next = all[all.indexOf(p) + 1], d = doc(p.id);
   return `<div class="${c}">${strip(c, `<a href="#${c}">${esc(courses[c].title)}</a>, <a href="#${m.id}">Module ${m.n}: ${esc(m.title)}</a>`, p.title, p.brief)}
   <div class="band lesson"><nav class="side" aria-label="Lessons in this module"><details open><summary>Lessons in this module</summary>${list(m, p.id)}</details></nav><article>
-  <section><h2>Build it</h2><p>Allow ${esc(p.time)}. Tick off each step as you go.</p>${todo(p.id, 'steps', p.steps)}</section>
+  ${!mine() ? locked('Build it', `Allow ${esc(p.time)}. Sign in to build this project:`, [`Follow the ${p.steps.length} steps and tick them off`, p.start && 'Get the text or code to start from', 'See what a finished project must do', 'Hand in your work, for your progress and your certificate']) : `
+  <section class="doing"><h2>Build it</h2><p>Allow ${esc(p.time)}. Tick off each step as you go.</p>${todo(p.id, 'steps', p.steps)}</section>
   ${p.start ? `<section><h2>Starting point</h2>${box(p.start, /^(import|from|def|expenses|client =|# \w+\.py)/m.test(p.start) ? 'python' : 'text', 'Copy this into your project')}</section>` : ''}
   <section><h2>It is finished when</h2>${todo(p.id, 'done_when', p.done)}</section>
   <section><h2>Go further</h2><ul>${p.stretch.map(s => `<li>${inline(s)}</li>`).join('')}</ul></section>
   <section><h2>Hand in your work</h2><div class="squared"><label for="work-${p.id}">Paste your code, or describe what you built and what was hard</label><textarea id="work-${p.id}" rows="10" spellcheck="false" style="font-family:var(--mono);font-size:15px">${esc(drafts['work-' + p.id] ?? d.work ?? '')}</textarea>
   <div class="row" style="margin-top:12px">${web ? `<button data-do="reviewcopy" data-id="${p.id}">Copy for AI feedback</button>` : `<button data-do="review" data-id="${p.id}" data-ai hidden>Get feedback</button>`}<button class="tint" data-do="finish" data-id="${p.id}">${isDone(p.id) ? 'Next' : 'Hand in project'}${next ? '' : ' and finish the course'}</button>${isDone(p.id) ? `<button data-do="undo" data-id="${p.id}">Mark as not finished</button>` : ''}</div><div class="reply" aria-live="polite"${d.feedback ? '' : ' hidden'}>${d.feedback ? md(d.feedback) : ''}</div></div></section>
-  ${tutor(p.id, 'Stuck? Ask the tutor', 'Say what you tried and what happened. Paste the error if there is one.')}
+  ${tutor(p.id, 'Stuck? Ask the tutor', 'Say what you tried and what happened. Paste the error if there is one.')}`}
   </article></div></div>`;
 }
 function report() {
@@ -602,16 +633,18 @@ function show(stay) {
   const id = location.hash.slice(1) || 'home', x = items[id], mod = items[id + '-project']?.module;
   stopRun();
   const open = web && /^verify(-|$)/.test(id), course = web && id.match(/^certificate-(py|ai)$/)?.[1];
-  gated = web && !person && !open;
-  document.body.classList.toggle('gate', web && !person);
+  gated = guest() && !open && (PRIVATE.test(id) || person === undefined && !!store.uid);
+  dress();
+  for (const a of $$('header.top a')) a.toggleAttribute('aria-current', a.hash === '#' + (x?.course || mod?.course || (course ? 'report' : '') || (id.startsWith('student-') ? 'students' : id)));
   if (gated) {
-    page.innerHTML = person === null ? gatePage() : '<div class="band"><p>Opening your books...</p></div>';
+    page.innerHTML = person === null ? gatePage(id) : '<div class="band"><p>Opening your books...</p></div>';
     document.title = 'Sign in | Automation School';
     if (!stay) scrollTo(0, 0);
     return;
   }
-  page.innerHTML = open ? verifyPage(id.slice(7)) : course ? certificatePage(course) : x ? (x.steps ? projectPage(x) : lessonPage(x)) : mod ? coursePage(mod.course) : courses[id] ? coursePage(id) : id === 'report' ? report() : id === 'search' ? searchPage() : web && id === 'account' ? accountPage() : web && id === 'students' ? studentsPage() : web && id.startsWith('student-') ? studentPage(id.slice(8)) : home();
-  for (const a of $$('header.top a')) a.toggleAttribute('aria-current', a.hash === '#' + (x?.course || mod?.course || (course ? 'report' : '') || (id.startsWith('student-') ? 'students' : id)));
+  if (web && !open && id !== 'account') lastOpen = id;
+  const html = open ? verifyPage(id.slice(7)) : course ? certificatePage(course) : x ? (x.steps ? projectPage(x) : lessonPage(x)) : mod ? coursePage(mod.course) : courses[id] ? coursePage(id) : id === 'report' ? report() : id === 'search' ? searchPage() : web && id === 'account' ? accountPage() : web && id === 'students' ? studentsPage() : web && id.startsWith('student-') ? studentPage(id.slice(8)) : home();
+  if (!stay || !aroundVideo(html)) page.innerHTML = html;
   document.title = (x?.title || (courses[id] || courses[mod?.course])?.title || { report: 'Report card', search: 'Search', account: 'Your account', students: 'Students', verify: 'Check a certificate' }[id] || 'Two courses for beginners') + ' | Automation School';
   marks(); lights();
   $$('.edit textarea').forEach(fit);
@@ -625,6 +658,17 @@ function show(stay) {
   started = true;
 }
 let started = false;
+function aroundVideo(html) {                  // a video starts again when it is redrawn, so while one plays, redraw only what is around it
+  const here = $('.watch', page), next = document.createElement('div');
+  if (!here || !$('iframe', here)) return false;
+  next.innerHTML = html;
+  const there = $('.watch', next);
+  if (there?.dataset.id !== here.dataset.id) return false;
+  $('.side', page).replaceWith($('.side', next));
+  while (here.nextElementSibling) here.nextElementSibling.remove();
+  while (there.nextElementSibling) here.parentNode.append(there.nextElementSibling);
+  return true;
+}
 const lights = () => { if (ask) { $$('[data-ai]').forEach(e => e.hidden = false); $$('[data-noai]').forEach(e => e.hidden = true); } };
 
 /* ---------- running Python ---------- */
