@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // A teacher is anyone with a document in "teachers" named after their user ID.
+    // These are added by hand in the Firebase console. The website can never add one.
+    function isTeacher() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/teachers/$(request.auth.uid));
+    }
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    match /teachers/{uid} {
+      allow get: if isMe(uid);
+    }
+
+    // Learners read and change their own progress. Teachers can read everyone's, but not change it.
+    match /learners/{uid}/{document=**} {
+      allow read: if isMe(uid) || isTeacher();
+      allow write: if isMe(uid);
+    }
+    match /learners/{uid} {
+      allow list: if isTeacher();
+    }
+
+    // Anyone who knows a certificate's number can check it. Only a teacher can create one, and nobody can edit one.
+    match /certificates/{number} {
+      allow get: if true;
+      allow list: if isTeacher() || isMe(resource.data.uid);
+      allow create: if isTeacher()
+        && number.matches('AS-(PY|AI)-[A-Z0-9]{8}')
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'course', 'lessons', 'projects', 'at'])
+        && request.resource.data.uid is string
+        && request.resource.data.course in ['py', 'ai']
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 1 && request.resource.data.name.size() <= 60
+        && request.resource.data.lessons is int && request.resource.data.projects is int
+        && request.resource.data.at == request.time;
+      allow delete: if isTeacher() || isMe(resource.data.uid);
+    }
+
+    // A teacher's note when a learner has to improve something before the certificate.
+    match /feedback/{id} {
+      allow read, delete: if isTeacher() || isMe(resource.data.uid);
+      allow create, update: if isTeacher()
+        && id == request.resource.data.uid + '-' + request.resource.data.course
+        && request.resource.data.keys().hasOnly(['uid', 'course', 'message', 'at'])
+        && request.resource.data.message is string && request.resource.data.message.size() <= 2000
+        && request.resource.data.at == request.time;
+    }
+  }
+}
