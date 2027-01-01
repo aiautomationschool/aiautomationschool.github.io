@@ -16,8 +16,13 @@ function spark(g, x, y, r, fill, line) {     // the AI book's cover
   if (line) { g.strokeStyle = line; g.lineWidth = r * .1; g.lineJoin = 'round'; g.stroke(); }
 }
 
+// The page does not wait for its fonts, but the certificate does, for a few seconds at most.
+const sheet = document.querySelector('link[href*="fonts.googleapis"]');
+const fonts = !sheet || sheet.media !== 'print' ? null : new Promise(go => { sheet.addEventListener('load', go); sheet.addEventListener('error', go); setTimeout(go, 4000); });
+
 // f: { course: 'py' or 'ai', title, name, lessons, projects, date, number, check }
 export async function draw(canvas, f) {
+  await fonts;
   await Promise.all([[head(700, 60), 'A'], [head(600, 60), 'A'], [body(40), 'A'], [body(40, 700), 'A'], [hand(100), f.name || 'A']].map(([font, text]) => document.fonts.load(font, text))).catch(() => {});
   canvas.width = W; canvas.height = H;
   const g = canvas.getContext('2d'), color = COLOR[f.course], left = 310;

@@ -128,11 +128,14 @@ const PRIVATE = /^(report|account|students|student-.*|certificate-(py|ai))$/;   
 const guest = () => web && !person;
 // True once this browser has the learner's own progress. Until then nothing can be typed or ticked, so an empty box never replaces saved work.
 const mine = () => !web || !!person && store.uid === person.uid;
-const dress = () => { document.body.className = !guest() ? '' : person === undefined && store.uid ? 'gate' : 'guest'; };
+let waited = false;                          // true when Google is slow to say who this is: then open the lessons anyway
+const opening = () => person === undefined && !!store.uid && !waited;   // a returning learner, for a moment
+const dress = () => { document.body.className = !guest() ? '' : opening() ? 'gate' : 'guest'; };
 let loadedAt = 0, teacher = false, told = '';   // told: the summary the teacher's list was last given
 function startAccounts() {
   arriving.then(a => { account = a; a.watch(p => meet(p)); })
     .catch(() => { person = null; broken = true; gated ? show() : refresh(); });
+  setTimeout(() => { if (person === undefined) { waited = true; if (gated) show(); } }, 5000);
 }
 function forget() { store.docs = {}; store.queue = {}; store.server = {}; store.uid = null; drafts = {}; keep(); }
 function meet(p) {                           // runs when the page opens, and at every sign-in and sign-out
@@ -161,7 +164,8 @@ function meet(p) {                           // runs when the page opens, and at
 const refresh = () => { if (!busy && !(page.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) show(true); else marks(); };
 async function pull(p, quiet) {              // quiet: leave the page as it is
   let server, fresh;
-  try { [server, fresh] = await Promise.all([account.load(p.uid), readRecord(p.uid)]); } catch (e) {
+  const late = new Promise((_, no) => setTimeout(no, 20000, { code: 'late' }));      // a connection that hangs counts as no connection
+  try { [server, fresh] = await Promise.race([Promise.all([account.load(p.uid), readRecord(p.uid)]), late]); } catch (e) {
     if (person !== p) return;
     const final = FINAL.test(e?.code);
     trouble = final ? `Your account's progress could not be opened (${e.code}). Refresh the page to try again.` : 'Your account could not be reached. The school will keep trying.';
@@ -267,7 +271,7 @@ const privacy = () => `<ul>
     <li>Videos play from YouTube, which has its own privacy rules.</li></ul>
     <p>Questions? <a href="https://github.com/aiautomationschool/aiautomationschool.github.io/issues" target="_blank" rel="noopener">Ask on GitHub</a>. Everyone can read what you write there.</p>`;
 function signIn(link) {                       // the Google button, wherever a visitor needs an account to go on
-  if (person === undefined) return '<p>One moment...</p>';
+  if (person === undefined) return `<p>${waited ? 'Your account is taking a long time to open. Your progress is safe, and it comes back as soon as Google answers.' : 'One moment...'}</p>`;
   const insideApp = /FBAN|FBAV|Instagram|; wv\)/.test(navigator.userAgent), before = Object.keys(store.docs).some(id => id !== 'settings');
   return `<div class="signin"><button class="google" data-do="enter"${account ? '' : ' disabled'}>${G}Continue with Google</button>
     <p class="told say" role="status">${broken ? 'Sign-in could not load. Check your internet connection, turn off any ad blocker for this page, then refresh.' : ''}</p>
@@ -303,7 +307,7 @@ const longDate = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', 
 const checkLink = number => location.origin + location.pathname + '#verify-' + number;
 const tidyName = t => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 60);
 let printer = null;                           // certificate.js, loaded only when somebody needs it
-const press = async () => printer ||= await import('./certificate.js');
+const press = async () => printer = printer || await import('./certificate.js');
 const sizes = c => ({ lessons: courses[c].modules.flatMap(m => m.lessons).length, projects: courses[c].modules.length });
 const quoted = text => `<blockquote>${esc(text).replace(/\n/g, '<br>')}</blockquote>`;
 function certificatePage(c) {
@@ -633,11 +637,11 @@ function show(stay) {
   const id = location.hash.slice(1) || 'home', x = items[id], mod = items[id + '-project']?.module;
   stopRun();
   const open = web && /^verify(-|$)/.test(id), course = web && id.match(/^certificate-(py|ai)$/)?.[1];
-  gated = guest() && !open && (PRIVATE.test(id) || person === undefined && !!store.uid);
+  gated = guest() && !open && (PRIVATE.test(id) || opening());
   dress();
   for (const a of $$('header.top a')) a.toggleAttribute('aria-current', a.hash === '#' + (x?.course || mod?.course || (course ? 'report' : '') || (id.startsWith('student-') ? 'students' : id)));
   if (gated) {
-    page.innerHTML = person === null ? gatePage(id) : '<div class="band"><p>Opening your books...</p></div>';
+    page.innerHTML = person === null ? gatePage(id) : `<div class="band"><p>${waited ? 'Your account is taking a long time to open. Your progress is safe. Please wait, or <a href="#home">read the lessons</a> in the meantime.' : 'Opening your books...'}</p></div>`;
     document.title = 'Sign in | Automation School';
     if (!stay) scrollTo(0, 0);
     return;
@@ -755,7 +759,7 @@ function material(id) {                       // what the tutor needs to know ab
 function askTutor(sec, button) {
   const id = sec.dataset.id, field = $('textarea', sec), q = field.value.trim();
   if (!q) return field.focus();
-  const about = material(id), past = talks[id] ||= [];
+  const about = material(id), past = talks[id] = talks[id] || [];
   const row = document.createElement('div');
   row.className = 'reply';
   row.innerHTML = '<p class="me"></p><div aria-live="polite"></div>';

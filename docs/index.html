@@ -8,7 +8,8 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='2' width='24' height='28' rx='3' fill='%232347c5'/%3E%3Cpath d='M11 10l6 6-6 6' fill='none' stroke='%23ffd23f' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono&family=Lexend:wght@600;700&family=Patrick+Hand&display=swap">
+<!-- media="print" lets the page open without waiting for the fonts -->
+<link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=JetBrains+Mono&family=Lexend:wght@600;700&family=Patrick+Hand&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body class="gate">
@@ -21,8 +22,19 @@
   <a href="#students" id="students" hidden>Students</a>
   <a href="#account" id="me">Sign in</a>
 </header>
-<main id="page"><div class="band"><h1>Automation School</h1><p>Opening your books...</p></div></main>
+<main id="page"><div class="band"><h1>Automation School</h1><p id="opening">Opening your books...</p></div></main>
 <footer class="band"><p id="saving">Everyone can read the lessons and watch the videos.</p><p>The videos belong to their creators and play from YouTube. Python runs on this page with Pyodide. <a href="#account">Accounts and privacy</a></p></footer>
+<script>
+// If the school does not open, say what to do. Written in old JavaScript, so that old browsers understand it too.
+(function () {
+  function help(text) { var el = document.getElementById('opening'); if (el) el.textContent = text; }
+  window.addEventListener('error', function (e) {
+    if (e.message) help('This browser is too old to open the school. Please update it, or use the newest version of Chrome, Edge, Firefox or Safari.');
+    else if (e.target && e.target.src) help('Part of the school did not load. Check your internet connection, then refresh this page.');
+  }, true);
+  setTimeout(function () { help('The school is taking a long time to open. Check your internet connection, then refresh this page. If that does not help, try another browser.'); }, 12000);
+})();
+</script>
 <script src="app.js"></script>
 </body>
 </html>
