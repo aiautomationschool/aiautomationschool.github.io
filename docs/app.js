@@ -376,6 +376,14 @@ const certActs = {
     try { await account.sendBack(uid, course, message); class_.feedback = class_.feedback.filter(f => f.uid !== uid || f.course !== course).concat({ uid, course, message, at: Date.now() + 600000 }); decided(uid); }
     catch (e) { b.disabled = false; out.textContent = refused(e); }
   },
+  copyemails: async b => {
+    const all = addresses(), box_ = b.closest('.mailing'), field = $('textarea', box_), many = `${all.length} ${all.length === 1 ? 'email address' : 'email addresses'}`;
+    let copied = true;
+    try { await navigator.clipboard.writeText(all.join(', ')); } catch { copied = false; }
+    field.hidden = copied; field.value = copied ? '' : all.join(', ');
+    $('.told', box_).textContent = copied ? `${many} copied. Paste them into BCC, so that students do not see each other's address.` : `Copy the ${many} below. Paste them into BCC, so that students do not see each other's address.`;
+    if (!copied) field.select();
+  },
   certremove: async b => {
     if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Click again to remove it'; return; }
     b.disabled = true;
@@ -424,9 +432,11 @@ async function loadStudents() {
   tally();
   if ($('#class')) $('#class').innerHTML = classTable();
 }
+// Every student's address once, without the teacher who is looking. Learners write their own summary, so only a plain address is let through.
+const addresses = () => [...new Set(class_.list.filter(s => s.uid !== person?.uid).map(s => String(s.email || '').trim().toLowerCase()).filter(e => /^[^\s@,;:<>()"]+@[^\s@,;:<>()"]+\.[^\s@,;:<>()"]+$/.test(e)))];
 const classTable = () => !class_ ? '<p>Loading...</p>' : !class_.list.length ? '<p>Nobody has signed in yet.</p>'
   : `${class_.old ? `<p class="say bad">${OLDRULES} Until then you cannot approve certificates.</p>` : ''}${waiting().length ? `<section class="queue"><h2>Waiting for your approval</h2><ul>${waiting().map(({ s, c, ask }) => `<li><a href="#student-${esc(s.uid)}">${esc(s.name || 'No name')}, ${esc(courses[c].title)}</a><span class="small">asked ${esc(when(num(ask.asked)))}</span></li>`).join('')}</ul></section>` : ''}
-  <p><strong>${class_.list.length}</strong> ${class_.list.length === 1 ? 'student' : 'students'}</p><div class="wrap"><table class="roll"><thead><tr><th>Name</th><th>Python</th><th>AI</th><th>Projects</th><th>Quiz answers right</th><th>Certificates</th><th>Last here</th></tr></thead><tbody>${class_.list.map(s =>
+  <p><strong>${class_.list.length}</strong> ${class_.list.length === 1 ? 'student' : 'students'}</p>${addresses().length ? '<div class="mailing"><p><button data-do="copyemails">Copy all emails</button></p><p class="told say" role="status"></p><textarea rows="4" readonly hidden aria-label="All email addresses"></textarea></div>' : ''}<div class="wrap"><table class="roll"><thead><tr><th>Name</th><th>Python</th><th>AI</th><th>Projects</th><th>Quiz answers right</th><th>Certificates</th><th>Last here</th></tr></thead><tbody>${class_.list.map(s =>
     `<tr><td><a href="#student-${esc(s.uid)}">${esc(s.name || 'No name')}</a><br><span class="small">${esc(s.email)}</span></td><td>${num(s.py)} of ${flat('py').length}</td><td>${num(s.ai)} of ${flat('ai').length}</td><td>${num(s.projects)}</td><td>${num(s.answered) ? `${num(s.right)} of ${num(s.answered)}` : ''}</td><td>${['py', 'ai'].map(c => { const had = paperOf(s.uid, c), name = c === 'py' ? 'Python' : 'AI'; return had ? `<a href="#verify-${esc(had.number)}">${name}</a>` : isOpen(askOf(s, c), null, noteTo(s.uid, c)) ? `${name}, waiting` : ''; }).filter(Boolean).join('<br>')}</td><td>${esc(when(num(s.seen)))}</td></tr>`).join('')}</tbody></table></div>`;
 let opened = null;                            // the student whose work is on the screen
 function studentPage(uid) {

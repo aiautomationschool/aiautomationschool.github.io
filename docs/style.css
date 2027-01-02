@@ -130,7 +130,7 @@ footer a{color:inherit}
 blockquote{margin:0 0 16px;padding:14px 18px;background:var(--panel);border-radius:8px;max-width:66ch}
 .news{background:var(--bg);border-radius:8px;padding:12px 16px;font-size:17px!important;margin:18px 0 0!important}.news a{font-weight:700;color:inherit}
 .queue,.decide{border:2px solid var(--c);border-radius:12px;padding:20px 24px 8px;margin:0 0 30px;max-width:820px}.queue h2,.decide h2{margin-bottom:12px;font-size:23px}.queue ul{list-style:none;padding:0}.queue li{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;padding:6px 0;font-size:18px}.queue li a{font-weight:700}
-.decide .told:empty{display:none}
+.decide .told:empty,.mailing .told:empty{display:none}.mailing{margin:0 0 26px}.mailing .told{margin:0 0 14px}
 
 /* browsers from before 2021 do not know aspect-ratio */
 @supports not (aspect-ratio:1){.player{height:min(52vw,460px)}.book{height:88%}}
