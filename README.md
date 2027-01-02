@@ -14,6 +14,8 @@ python tools/test_content.py   # every solution must pass its own check
 python tools/check_videos.py   # asks YouTube if every video exists and may play here
 ```
 
+The home page also links to a short video about the school. To change it, edit `TOUR` in `docs/app.js`.
+
 To swap a video, change the `video:` line of a lesson. It holds the YouTube id, the title and the channel. `test_content.py` also needs `pip install beautifulsoup4`.
 
 ## Try it on your computer

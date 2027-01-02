@@ -530,6 +530,7 @@ const path = c => {
     return `${head}<li><a href="#${m.id}"><strong>${esc(m.title)}</strong>${guest() ? `<span class="n">${m.lessons.length} lessons</span>` : `<span class="n" data-count="${m.id}"></span>`}<span>Project: ${esc(m.project.title)}</span></a></li>`;
   }).join('')}</ol>`;
 };
+const TOUR = 'https://greenvault27.github.io/#s-k76re7xh7f7j26rc79wjen5s';   // the video about the school, linked from the home page
 function home() {
   const todo = upNext(), next = todo[0], pace = +doc('settings').pace || 4;
   const weeks = Math.ceil(todo.length / pace), end = new Date();
@@ -539,7 +540,7 @@ function home() {
   return `<section class="band desk"><div class="in"><div>
     <h1>Automation School</h1>
     <p>Two courses that take you from your very first line of code to automations that run a real business. Watch, practise on the page, then build.</p>
-    ${next ? `<a class="btn main" href="#${next.id}">${started ? 'Continue' : 'Start'}: ${esc(next.title)}</a>` : '<a class="btn main" href="#report">You finished! See your certificates</a>'}${news()}
+    ${next ? `<a class="btn main" href="#${next.id}">${started ? 'Continue' : 'Start'}: ${esc(next.title)}</a>` : '<a class="btn main" href="#report">You finished! See your certificates</a>'}${web ? `<p class="tour"><a href="${TOUR}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="11" fill="currentColor"/><path d="M8.5 6.5l7 4.5-7 4.5z" fill="var(--desk)"/></svg>Watch how the school works (1 minute)</a></p>` : ''}${news()}
     </div><div class="books">${book('py')}${book('ai')}${pencil}</div></div></section>
   ${guest() ? `<section class="band plan"><h2>Practise and keep your progress</h2><p style="margin-top:16px">Everyone can read the lessons and watch the videos. Sign in to do the exercises, take the quizzes, build the projects, get a study plan and earn a certificate.</p>${signIn(true)}</section>`
   : `<section class="band plan"><h2>Your study plan</h2>
